@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>PBFS Migration Brain — Today → Oracle Fusion</title>
+<style>
+  body { margin: 0; background: #0a0a0a; color: #eee; font-family: system-ui, sans-serif; overflow: hidden; }
+  #canvas { display: block; width: 100vw; height: 100vh; }
+  #ui { position: fixed; top: 12px; left: 12px; right: 12px; background: rgba(0,0,0,0.75); padding: 12px 16px; border-radius: 12px; backdrop-filter: blur(8px); }
+  #slider { width: 100%; margin: 8px 0; }
+  .stats { display: flex; gap: 24px; font-size: 14px; }
+  .stats span { color: #0f0; }
+  #info { position: fixed; bottom: 12px; left: 12px; background: rgba(0,0,0,0.8); padding: 12px; border-radius: 8px; max-width: 320px; display: none; }
+</style>
+</head>
+<body>
+<div id="ui">
+  <div><strong>PBFS Migration Brain</strong> — Drag the timeline</div>
+  <input type="range" id="slider" min="0" max="36" value="0" step="1">
+  <div class="stats">
+    <div>Months: <span id="months">0</span></div>
+    <div>ERPs live: <span id="erps">7</span></div>
+    <div>Branches: <span id="branches">240</span></div>
+    <div>Resources freed: <span id="freed">0%</span></div>
+  </div>
+</div>
+<div id="info"></div>
+<canvas id="canvas"></canvas>
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+let W, H;
+function resize() { W = canvas.width = window.innerWidth; H = canvas.height = window.innerHeight; }
+window.addEventListener('resize', resize); resize();
+
+const systems = [
+  { name: "NetSuite", cat: "ERP", branches: 85, ai: 12, mcp: true, api: true, x: 0.2, y: 0.3 },
+  { name: "SAP", cat: "ERP", branches: 42, ai: 8, mcp: false, api: true, x: 0.35, y: 0.25 },
+  { name: "Dynamics", cat: "ERP", branches: 60, ai: 22, mcp: true, api: true, x: 0.15, y: 0.45 },
+  { name: "Infor", cat: "ERP", branches: 18, ai: 5, mcp: false, api: true, x: 0.4, y: 0.4 },
+  { name: "Acumatica", cat: "ERP", branches: 15, ai: 4, mcp: false, api: true, x: 0.25, y: 0.55 },
+  { name: "JobBOSS", cat: "ERP", branches: 12, ai: 2, mcp: false, api: false, x: 0.1, y: 0.6 },
+  { name: "ServiceTitan", cat: "ERP", branches: 8, ai: 15, mcp: true, api: true, x: 0.45, y: 0.5 },
+  { name: "Azure OpenAI", cat: "AI", branches: 240, ai: 45, mcp: true, api: true, x: 0.6, y: 0.2 },
+  { name: "Copilot", cat: "AI", branches: 240, ai: 38, mcp: true, api: true, x: 0.7, y: 0.3 },
+  { name: "Claude", cat: "AI", branches: 90, ai: 18, mcp: true, api: true, x: 0.65, y: 0.45 },
+  { name: "Grok", cat: "AI", branches: 40, ai: 12, mcp: true, api: true, x: 0.75, y: 0.5 },
+  { name: "Databricks", cat: "Data", branches: 240, ai: 30, mcp: true, api: true, x: 0.5, y: 0.65 },
+  { name: "Smartsheet", cat: "Vendor", branches: 180, ai: 25, mcp: true, api: true, x: 0.3, y: 0.7 },
+  { name: "SharePoint", cat: "Vendor", branches: 240, ai: 20, mcp: false, api: true, x: 0.55, y: 0.75 },
+  { name: "Salesforce", cat: "Vendor", branches: 120, ai: 28, mcp: true, api: true, x: 0.8, y: 0.6 },
+  { name: "Workday", cat: "Vendor", branches: 240, ai: 10, mcp: false, api: true, x: 0.2, y: 0.8 },
+  { name: "Oracle Fusion", cat: "Target", branches: 0, ai: 0, mcp: true, api: true, x: 0.5, y: 0.9, target: true }
+];
+
+const branches = Array.from({length: 240}, () => ({
+  angle: Math.random() * Math.PI * 2,
+  radius: 80 + Math.random() * 180,
+  speed: 0.002 + Math.random() * 0.004
+}));
+
+let months = 0;
+const slider = document.getElementById('slider');
+slider.addEventListener('input', e => { months = +e.target.value; updateStats(); });
+
+function updateStats() {
+  document.getElementById('months').textContent = months;
+  const progress = months / 36;
+  document.getElementById('erps').textContent = Math.max(0, Math.round(7 * (1 - progress)));
+  document.getElementById('branches').textContent = Math.round(240 * (1 - progress * 0.9) + 20);
+  document.getElementById('freed').textContent = Math.round(progress * 82) + '%';
+}
+updateStats();
+
+function stage(m) {
+  if (m < 12) return 1;
+  if (m < 24) return 2;
+  return 3;
+}
+
+function draw() {
+  ctx.fillStyle = '#0a0a0a';
+  ctx.fillRect(0, 0, W, H);
+
+  const progress = months / 36;
+  const s = stage(months);
+
+  const dbx = systems.find(sys => sys.name === 'Databricks');
+  const cx = dbx.x * W, cy = dbx.y * H;
+  branches.forEach(b => {
+    b.angle += b.speed;
+    const pull = progress * 0.6;
+    const r = b.radius * (1 - pull);
+    const x = cx + Math.cos(b.angle) * r;
+    const y = cy + Math.sin(b.angle) * r * 0.6;
+    ctx.fillStyle = `rgba(120,120,120,${0.4 + progress * 0.3})`;
+    ctx.beginPath();
+    ctx.arc(x, y, 1.5, 0, Math.PI*2);
+    ctx.fill();
+  });
+
+  systems.forEach((a, i) => {
+    systems.slice(i+1).forEach(b => {
+      const dist = Math.hypot((a.x-b.x)*W, (a.y-b.y)*H);
+      if (dist < 280) {
+        ctx.strokeStyle = `rgba(80,80,80,${0.15})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(a.x*W, a.y*H);
+        ctx.lineTo(b.x*W, b.y*H);
+        ctx.stroke();
+      }
+    });
+  });
+
+  const oracle = systems.find(sys => sys.target);
+  systems.forEach(sys => {
+    if (sys.target) return;
+    const migrateAt = sys.mcp ? 8 : sys.api ? 16 : 28;
+    if (months > migrateAt) {
+      const t = Math.min(1, (months - migrateAt) / 8);
+      ctx.strokeStyle = `rgba(255,60,60,${0.4 * t})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(sys.x*W, sys.y*H);
+      ctx.lineTo(oracle.x*W, oracle.y*H);
+      ctx.stroke();
+    }
+  });
+
+  systems.forEach(sys => {
+    const x = sys.x * W, y = sys.y * H;
+    const size = Math.max(8, Math.min(28, sys.branches / 12));
+    const migrateAt = sys.mcp ? 8 : sys.api ? 16 : 28;
+    const migrated = months > migrateAt + 6;
+
+    let color = sys.cat === 'ERP' ? '#4af' : sys.cat === 'AI' ? '#0f8' : sys.cat === 'Data' ? '#fa0' : '#aaa';
+    if (sys.target) color = '#f44';
+    if (migrated) color = '#0a0';
+
+    const pulse = 1 + Math.sin(Date.now()/300 + sys.x*10) * 0.08;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, size * pulse, 0, Math.PI*2);
+    ctx.fill();
+
+    if (migrated) {
+      ctx.strokeStyle = '#0f0';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(x, y, size * pulse + 6, 0, Math.PI*2);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = '#fff';
+    ctx.font = '11px system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText(sys.name, x, y + size + 14);
+  });
+
+  requestAnimationFrame(draw);
+}
+draw();
+
+canvas.addEventListener('click', e => {
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  let hit = null;
+  systems.forEach(sys => {
+    const x = sys.x * W, y = sys.y * H;
+    const size = Math.max(8, Math.min(28, sys.branches / 12));
+    if (Math.hypot(mx - x, my - y) < size + 10) hit = sys;
+  });
+  const info = document.getElementById('info');
+  if (hit) {
+    info.style.display = 'block';
+    info.innerHTML = `<strong>${hit.name}</strong><br>
+      Category: ${hit.cat}<br>
+      Branches: ${hit.branches}<br>
+      AI adoption: ${hit.ai}%<br>
+      MCP: ${hit.mcp ? 'Yes' : 'No'} | API: ${hit.api ? 'Yes' : 'No'}`;
+  } else {
+    info.style.display = 'none';
+  }
+});
+</script>
+</body>
+</html>

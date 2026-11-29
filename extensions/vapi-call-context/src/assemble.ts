@@ -4,7 +4,7 @@
  * dynamic value is rendered here (sanitized) and also mirrored into variableValues.
  */
 import { checkAlarms, type AlarmReport } from "./alarms.js";
-import { CUPCAKE_VOICE, type CallContextSettings } from "./config.js";
+import { type CallContextSettings } from "./config.js";
 import { outcomeValue, runSource, type SourceOutcome, type TtlCache } from "./gather.js";
 import {
   END_CALL_MESSAGE,
@@ -28,6 +28,7 @@ import {
 } from "./sources/purchases.js";
 import type { FetchLike } from "./sources/types.js";
 import { assertFullyRendered, renderTemplate, sanitizePromptValue } from "./template.js";
+import { profileVoice, type PhonePresentation } from "./phone-presentation.js";
 import { buildInlineTools } from "./tools.js";
 
 export type CallTrigger =
@@ -44,6 +45,7 @@ export type GatheredContext = {
 };
 
 export type BuiltCallContext = {
+  presentation?: PhonePresentation;
   kind: CallTrigger["kind"];
   register: "confrontational" | "calm";
   firstMessage: string;
@@ -272,6 +274,7 @@ function missionValues(
 export function buildCallContext(params: {
   settings: CallContextSettings;
   sections: PersonaSections;
+  presentation?: PhonePresentation;
   trigger: CallTrigger;
   gathered: GatheredContext;
   nowMs: number;
@@ -319,12 +322,30 @@ export function buildCallContext(params: {
 
   const missionKey: MissionKey = calm ? "night_inbound" : trigger.kind;
   const brief = renderTemplate(sections.ownerBrief, base);
-  const parts = [
-    renderTemplate(sections.character, { ...base, ownerBrief: brief }),
-    renderTemplate(sections.persuasion, base),
-    renderTemplate(calm ? sections.registerCalm : sections.registerConfrontational, base),
-    renderTemplate(MISSIONS[missionKey], base),
-  ];
+  const presentation = params.presentation;
+  const french = presentation?.persona === "matthieu";
+  const neutralMission = {
+    inbound: calm
+      ? "Keep this call quiet, brief and supportive. Let the caller lead."
+      : "Let the caller choose the subject.",
+    purchase: "Ask about the purchase using only the verified amount and merchant when available.",
+    glucose: "Ask how the caller is feeling and clarify the supplied reading.",
+    location: "Ask what the caller has planned at the supplied location.",
+  }[trigger.kind];
+  const character = renderTemplate(sections.character, { ...base, ownerBrief: brief });
+  const parts = french
+    ? [
+        `Your spoken name is ${JSON.stringify(presentation.name)}. You are the caller’s French companion. Speak warm, direct English and address the caller respectfully.`,
+        neutralMission,
+      ]
+    : [
+        presentation
+          ? character.replace("You are Cupcake", () => `You are ${presentation.name}`)
+          : character,
+        renderTemplate(sections.persuasion, base),
+        renderTemplate(calm ? sections.registerCalm : sections.registerConfrontational, base),
+        renderTemplate(MISSIONS[missionKey], base),
+      ];
   if (!calm) {
     parts.push(
       dataBlock({
@@ -344,7 +365,15 @@ export function buildCallContext(params: {
     parts.push(renderTemplate(sections.toolRule, base));
   }
   parts.push(renderTemplate(sections.safetyFloor, base));
-  parts.push(renderTemplate(sections.voiceRules, base));
+  parts.push(
+    french
+      ? "Speak one subject at a time and answer the caller’s actual question. Keep safety instructions clear and complete."
+      : renderTemplate(sections.voiceRules, base),
+  );
+  if (presentation)
+    parts.push(
+      `Use ${JSON.stringify(presentation.name)} as your spoken name throughout this call.`,
+    );
   const systemPrompt = parts.join("\n\n");
   assertFullyRendered(systemPrompt);
 
@@ -365,7 +394,18 @@ export function buildCallContext(params: {
   } else {
     firstTemplate = FIRST_MESSAGES.inbound;
   }
-  const firstMessage = renderTemplate(firstTemplate, base);
+  const frenchOpeners = {
+    inbound: calm
+      ? "Bonjour. I’m here with you. Take your time."
+      : "Bonjour, it’s {{assistantName}}. What would you like to go over?",
+    purchase: "Bonjour. Can we talk about the {{amount}} purchase?",
+    glucose: "Bonjour. I wanted to check in on the glucose reading. How are you feeling?",
+    location: "Bonjour. What have you got planned at {{place}}?",
+  };
+  const firstMessage = renderTemplate(french ? frenchOpeners[trigger.kind] : firstTemplate, {
+    ...base,
+    assistantName: presentation?.name ?? "Cupcake",
+  });
 
   const contactContext =
     trigger.kind === "inbound"
@@ -399,6 +439,7 @@ export function buildCallContext(params: {
   }
 
   return {
+    presentation,
     kind: trigger.kind,
     register: calm ? "calm" : "confrontational",
     firstMessage,
@@ -452,7 +493,7 @@ const NIGHT_STOP_SPEAKING = {
 export type AssistantOverrides = Record<string, unknown> & {
   firstMessage: string;
   variableValues: Record<string, string>;
-  voice: typeof CUPCAKE_VOICE;
+  voice: ReturnType<typeof profileVoice>;
   model: Record<string, unknown>;
 };
 
@@ -487,7 +528,7 @@ export function toAssistantOverrides(
   const overrides: AssistantOverrides = {
     firstMessage: ctx.firstMessage,
     firstMessageMode: "assistant-speaks-first",
-    voice: { ...CUPCAKE_VOICE },
+    voice: profileVoice(ctx.presentation),
     model,
     variableValues: ctx.variableValues,
     startSpeakingPlan: calm ? NIGHT_START_SPEAKING : DAY_START_SPEAKING,
@@ -496,6 +537,7 @@ export function toAssistantOverrides(
       ? "I'm right here. Goodnight, baby."
       : renderTemplate(END_CALL_MESSAGE, { ownerName: ctx.variableValues.owner_name ?? "babe" }),
   };
+  if (ctx.presentation?.persona === "matthieu") overrides.endCallMessage = "À bientôt. Take care.";
   if (calm) {
     overrides.maxDurationSeconds = 720;
   }
@@ -507,7 +549,20 @@ export function toAssistantOverrides(
       backoffPlan: { maxRetries: 5, startAtSeconds: 2, frequencySeconds: 2.5 },
       beepMaxAwaitSeconds: 30,
     };
-    overrides.voicemailMessage = VOICEMAIL_MESSAGE;
+    if (ctx.presentation) {
+      const french = ctx.presentation.persona === "matthieu";
+      const subject = {
+        inbound: "your day",
+        purchase: "the recent charge",
+        glucose: "your glucose check-in",
+        location: "your plans",
+      }[ctx.kind];
+      overrides.voicemailMessage = french
+        ? `Bonjour, it’s ${ctx.presentation.name}. I wanted to check in about ${subject}. Call me when you have a quiet moment.`
+        : `Hey, it’s ${ctx.presentation.name}. I want the story on ${subject}. Call me back, babe.`;
+    } else {
+      overrides.voicemailMessage = VOICEMAIL_MESSAGE;
+    }
   }
   return overrides;
 }

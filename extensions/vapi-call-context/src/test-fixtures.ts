@@ -1,4 +1,5 @@
 import { resolveCallContextSettings, type CallContextSettings } from "./config.js";
+import { buildInlineTools } from "./tools.js";
 import type { FetchLike } from "./sources/types.js";
 
 /** Synthetic values only: 555-01xx numbers are reserved fictional numbers. */
@@ -140,3 +141,37 @@ export const ALL_ROUTES: RouteMap = {
   plaid: () => PLAID_TRANSACTIONS,
   vapiList: () => VAPI_CALLS,
 };
+
+export const COACH_PROFILE_ENV = {
+  CUPCAKE_VAPI_TOOL_IDS: "test-read-a,test-read-b,test-owner-only",
+  CUPCAKE_BRAIN_KEY: "test-reader-key",
+  CUPCAKE_BRAIN_URL: "https://example.invalid/read",
+  CUPCAKE_VAPI_COMMAND_URL: "https://example.invalid/owner",
+};
+export function savedCoachFixture() {
+  const settings = testSettings(COACH_PROFILE_ENV);
+  const tools = buildInlineTools(settings, { identity: "coach" });
+  const model = {
+    provider: "custom-llm",
+    model: "test-model",
+    temperature: 0.3,
+    toolIds: ["test-read-a", "test-read-b"],
+    tools,
+    messages: [
+      {
+        role: "system",
+        content:
+          "You are Cupcake, the coach’s assistant. The data subject is the owner. Read access only.",
+      },
+    ],
+  };
+  return {
+    settings,
+    model,
+    saved: {
+      id: settings.coachAssistantId,
+      metadata: { cupcakePolicy: "cupcake-private-coach-v1" },
+      model,
+    },
+  };
+}

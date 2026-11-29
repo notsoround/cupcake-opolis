@@ -12,6 +12,7 @@
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { buildCallContext, gatherContext, toAssistantOverrides } from "./assemble.js";
+import { coachPresentationOverrides, readPhonePresentation } from "./phone-presentation.js";
 import { isNight } from "./clock.js";
 import { normalizeUsNumber, type CallContextSettings } from "./config.js";
 import { TtlCache } from "./gather.js";
@@ -139,11 +140,12 @@ export function createCallContextHandler(deps: CallContextDeps) {
       return publicResponse(settings);
     }
     if (identity === "coach") {
-      // Not ported yet (coach): port the coach overrides from the n8n Inbound Router. Until then the
-      // saved coach assistant answers with its own persisted configuration.
-      return settings.coachAssistantId
-        ? { assistantId: settings.coachAssistantId }
-        : publicResponse(settings);
+      if (!settings.coachAssistantId) return publicResponse(settings);
+      const profile = await readPhonePresentation(settings, "coach", fetchImpl, now());
+      const overrides = profile && (await coachPresentationOverrides(settings, profile, fetchImpl));
+      return overrides
+        ? { assistantId: settings.coachAssistantId, assistantOverrides: overrides }
+        : { assistantId: settings.coachAssistantId };
     }
     if (!settings.ownerAssistantId) {
       log.warn("vapi-call-context: CUPCAKE_VAPI_ASSISTANT_ID not set; refusing owner call");
@@ -155,18 +157,22 @@ export function createCallContextHandler(deps: CallContextDeps) {
     const callId =
       isRecord(message.call) && typeof message.call.id === "string" ? message.call.id : undefined;
     try {
-      const gathered = await gatherContext({
-        settings,
-        trigger: { kind: "inbound", night },
-        fetchImpl,
-        nowMs,
-        cache,
-        excludeCallId: callId,
-        calm,
-      });
+      const [gathered, presentation] = await Promise.all([
+        gatherContext({
+          settings,
+          trigger: { kind: "inbound", night },
+          fetchImpl,
+          nowMs,
+          cache,
+          excludeCallId: callId,
+          calm,
+        }),
+        readPhonePresentation(settings, "owner", fetchImpl, nowMs),
+      ]);
       const ctx = buildCallContext({
         settings,
         sections,
+        presentation,
         trigger: { kind: "inbound", night },
         gathered,
         nowMs,

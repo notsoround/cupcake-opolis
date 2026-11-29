@@ -35,6 +35,44 @@ describe("placeOutboundCall", () => {
     expect(redactOutboundBody(result.body!).customer.number).toBe("+•••••••••42");
   });
 
+  it("uses the fixed owner's saved voice and voicemail without changing the approved recipient or purchase", async () => {
+    const contacts: unknown[] = [];
+    const result = await placeOutboundCall({
+      settings: testSettings({ CUPCAKE_VAPI_OWNER_NAME: "River" }),
+      sections: DEFAULT_PERSONA_SECTIONS,
+      trigger: {
+        kind: "purchase",
+        event: { amount: 8, notifiedMerchant: "Example Cafe", category: "food" },
+      },
+      send: false,
+      fetchImpl: stubFetch({
+        ...ALL_ROUTES,
+        vapiList: () => [],
+        library: (body) => {
+          if (body.action !== "phone_presentation") return ALL_ROUTES.library?.(body);
+          contacts.push(body.contact);
+          return { ok: true, phonePresentation: { persona: "matthieu", name: "Émile" } };
+        },
+      }),
+      now: () => NOW_MS,
+    });
+    expect(contacts).toEqual(["owner"]);
+    expect(result).toMatchObject({
+      placed: false,
+      body: {
+        customer: { number: OWNER_NUMBER },
+        assistantId: "assistant-owner",
+        metadata: { amount: "8.00", merchant: "Example Cafe" },
+        assistantOverrides: {
+          voice: { voiceId: "Elliot" },
+          voicemailDetection: { provider: "vapi" },
+          voicemailMessage: expect.stringMatching(/Émile.*charge/),
+          variableValues: { owner_name: "River", amount: "8.00" },
+        },
+      },
+    });
+  });
+
   it("refuses quiet hours and a recent ring", async () => {
     const quiet = await placeOutboundCall({
       settings: testSettings(),

@@ -18,6 +18,7 @@ import {
   type AssistantOverrides,
   type CallTrigger,
 } from "./assemble.js";
+import { readPhonePresentation } from "./phone-presentation.js";
 import { isQuietHours } from "./clock.js";
 import type { CallContextSettings } from "./config.js";
 import type { TtlCache } from "./gather.js";
@@ -88,16 +89,20 @@ export async function placeOutboundCall(params: {
     }
   }
 
-  const gathered = await gatherContext({
-    settings,
-    trigger: params.trigger,
-    fetchImpl,
-    nowMs,
-    cache: params.cache,
-  });
+  const [gathered, presentation] = await Promise.all([
+    gatherContext({
+      settings,
+      trigger: params.trigger,
+      fetchImpl,
+      nowMs,
+      cache: params.cache,
+    }),
+    readPhonePresentation(settings, "owner", fetchImpl, nowMs),
+  ]);
   const ctx = buildCallContext({
     settings,
     sections: params.sections,
+    presentation,
     trigger: params.trigger,
     gathered,
     nowMs,
